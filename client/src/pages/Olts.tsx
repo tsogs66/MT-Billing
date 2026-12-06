@@ -255,7 +255,16 @@ export function OltsPanel() {
           {!scanBusy && scan.error && <p className="text-sm text-rose-600">{scan.error}</p>}
           {!scanBusy && scan.result && (
             <div className="space-y-3 text-sm">
-              <p className="text-slate-600">{scan.result.hint}</p>
+              {/* The server's `error` names the host, port and community it
+                  tried — the one thing needed to tell "SNMP is off" from
+                  "this OLT row points at the wrong IP". Showing only the
+                  generic hint hid that. */}
+              {scan.result.error && (
+                <p className="text-sm text-rose-700 bg-rose-50 border border-rose-100 rounded-lg px-2.5 py-2">
+                  {scan.result.error}
+                </p>
+              )}
+              {scan.result.hint && <p className="text-slate-600">{scan.result.hint}</p>}
               <dl className="grid grid-cols-[auto_1fr] gap-x-3 gap-y-1 text-xs">
                 <dt className="text-slate-500">System</dt>
                 <dd className="font-mono break-all">{scan.result.sysDescr || '—'}</dd>
@@ -263,6 +272,10 @@ export function OltsPanel() {
                 <dd className="font-mono">{scan.result.vendorArc || '—'}</dd>
                 <dt className="text-slate-500">Varbinds read</dt>
                 <dd>{scan.result.totalVarbinds}</dd>
+                <dt className="text-slate-500">Probed</dt>
+                <dd className="font-mono">
+                  {scan.olt.host || '—'}:{scan.olt.snmpPort || 161} · community &quot;{scan.olt.snmpCommunity || 'public'}&quot;
+                </dd>
               </dl>
               {scan.result.columns?.length > 0 && (
                 <div className="overflow-x-auto">
