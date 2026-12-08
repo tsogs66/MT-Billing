@@ -116,6 +116,12 @@ export function initSchema() {
       origin_kind TEXT NOT NULL DEFAULT 'olt',
       origin_id INTEGER,
       fbtc_leg TEXT DEFAULT 'through',
+      -- Map placement: 'derived' (on the path between its origin and the
+      -- boxes it feeds), 'parent' (exactly where its origin is), or 'manual'
+      -- (the lat/lng below).
+      placement TEXT DEFAULT 'derived',
+      lat REAL,
+      lng REAL,
       created_at TEXT DEFAULT CURRENT_TIMESTAMP
     );
 
@@ -650,6 +656,21 @@ export function migrate() {
   ];
   for (const [col, type] of napMapCols) {
     if (!columnExists('naps', col)) db.exec(`ALTER TABLE naps ADD COLUMN ${col} ${type}`);
+  }
+
+  // Where a standalone splitter sits on the map. Until these existed every
+  // splitter was drawn at a point derived from its origin and the boxes it
+  // feeds, which moves whenever those change — so a splitter that is actually
+  // on a known pole could not be put there. 'derived' keeps the old
+  // behaviour, 'parent' pins it to whatever it hangs off, 'manual' uses the
+  // stored coordinates.
+  const splitterPlacementCols: [string, string][] = [
+    ['lat', 'REAL'],
+    ['lng', 'REAL'],
+    ['placement', "TEXT DEFAULT 'derived'"],
+  ];
+  for (const [col, type] of splitterPlacementCols) {
+    if (!columnExists('splitters', col)) db.exec(`ALTER TABLE splitters ADD COLUMN ${col} ${type}`);
   }
 
   db.prepare("UPDATE naps SET name = 'OLT Main Server' WHERE kind = 'olt' AND name = 'OLT-1'").run();
