@@ -45,6 +45,8 @@ export const API_PERMISSION_RULES: ApiPermissionRule[] = [
   // A NAP's subscriber list is subscriber data, so it is gated like /pppoe —
   // but a field tech with network/tech-tools access is exactly who needs it.
   { re: /^\/naps\/\d+\/subscribers(\/|$)/, perms: ['pppoe', 'network', 'tech-tools'] },
+  // Port occupancy names the subscriber holding a line, so it is gated the same.
+  { re: /^\/topology\/ports(\/|$)/, perms: ['pppoe', 'network', 'tech-tools'] },
   { re: /^\/ipoe(\/|$)/, perms: ['ipoe'] },
   { re: /^\/hotspot(\/|$)/, perms: ['hotspot'] },
   { re: /^\/usage(\/|$)/, perms: ['pppoe'] },
