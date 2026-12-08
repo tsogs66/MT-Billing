@@ -4823,6 +4823,38 @@ app.put('/api/naps/:id', (req, res) => {
   );
 });
 
+/**
+ * Who is connected to one NAP box.
+ *
+ * The link already existed (pppoe_users.nap_id, set when a subscriber is
+ * provisioned) and was used to block deleting an occupied box, but there was
+ * no way to read it back — so a tech standing at a NAP could see "6/8 ports
+ * used" and not which six accounts those were.
+ */
+app.get('/api/naps/:id/subscribers', (req, res) => {
+  const id = Number(req.params.id);
+  const nap = db.prepare('SELECT id, name, code, kind, ports FROM naps WHERE id = ?').get(id) as any;
+  if (!nap) return res.status(404).json({ error: 'not found' });
+  const rows = db
+    .prepare(
+      `SELECT u.id, u.username, u.customer_name AS customer, u.status, u.online, u.service,
+              u.profile AS plan, u.plc_port AS plcPort, u.address, u.contact, u.cpe_mac AS cpeMac,
+              u.onu_serial AS onuSerial, u.subscription_due AS due, u.lat, u.lng
+       FROM pppoe_users u
+       WHERE u.nap_id = ?
+       ORDER BY CAST(COALESCE(NULLIF(u.plc_port, ''), '999') AS INTEGER), u.customer_name, u.username`
+    )
+    .all(id) as any[];
+  res.json({
+    nap: { id: nap.id, name: nap.name, code: nap.code, ports: nap.ports },
+    total: rows.length,
+    online: rows.filter((r) => r.online).length,
+    usedPorts: rows.length,
+    freePorts: Math.max(0, (nap.ports || 0) - rows.length),
+    subscribers: rows,
+  });
+});
+
 app.delete('/api/naps/:id', (req, res) => {
   const id = Number(req.params.id);
   const used = (db.prepare('SELECT COUNT(*) AS c FROM pppoe_users WHERE nap_id = ?').get(id) as any).c;
@@ -4839,7 +4871,18 @@ app.delete('/api/naps/:id', (req, res) => {
 
 // ---- Standalone splitters (Topology setup — origin can be an OLT, a NAP, or another splitter) ----
 const SPLITTER_SELECT = `SELECT id, name, type, ratio, ports, origin_kind AS originKind, origin_id AS originId,
-  fbtc_leg AS fbtcLeg, created_at AS createdAt FROM splitters`;
+  fbtc_leg AS fbtcLeg, placement, lat, lng, created_at AS createdAt FROM splitters`;
+
+const SPLITTER_PLACEMENTS = ['derived', 'parent', 'manual'];
+/** Coordinates are only kept for a manually placed splitter; the other modes derive them. */
+function splitterPlacementFields(b: any, ex?: any) {
+  const placement = SPLITTER_PLACEMENTS.includes(b?.placement) ? b.placement : ex?.placement || 'derived';
+  const coord = (v: any, fallback: number | null) =>
+    v !== undefined ? (v != null && v !== '' && Number.isFinite(Number(v)) ? Number(v) : null) : fallback;
+  const lat = placement === 'manual' ? coord(b?.lat, ex?.lat ?? null) : null;
+  const lng = placement === 'manual' ? coord(b?.lng, ex?.lng ?? null) : null;
+  return { placement, lat, lng };
+}
 
 app.get('/api/splitters', (_req, res) => {
   res.json(db.prepare(`${SPLITTER_SELECT} ORDER BY id`).all());
@@ -4854,10 +4897,11 @@ app.post('/api/splitters', (req, res) => {
   if (!['FBT', 'PLC', 'FBTC'].includes(type)) return res.status(400).json({ error: 'type must be FBT, PLC, or FBTC' });
   if (!ratio) return res.status(400).json({ error: 'ratio is required' });
   const originKind = ['olt', 'nap', 'splitter'].includes(b.originKind) ? b.originKind : 'olt';
+  const place = splitterPlacementFields(b);
   const info = db
     .prepare(
-      `INSERT INTO splitters (name, type, ratio, ports, origin_kind, origin_id, fbtc_leg)
-       VALUES (?, ?, ?, ?, ?, ?, ?)`
+      `INSERT INTO splitters (name, type, ratio, ports, origin_kind, origin_id, fbtc_leg, placement, lat, lng)
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
     )
     .run(
       name,
@@ -4866,7 +4910,10 @@ app.post('/api/splitters', (req, res) => {
       b.ports != null && b.ports !== '' ? Number(b.ports) : null,
       originKind,
       b.originId != null && b.originId !== '' ? Number(b.originId) : null,
-      b.fbtcLeg === 'tap' ? 'tap' : 'through'
+      b.fbtcLeg === 'tap' ? 'tap' : 'through',
+      place.placement,
+      place.lat,
+      place.lng
     );
   res.status(201).json(db.prepare(`${SPLITTER_SELECT} WHERE id = ?`).get(info.lastInsertRowid));
 });
@@ -4890,8 +4937,9 @@ app.put('/api/splitters/:id', (req, res) => {
   }
   const type = b.type !== undefined ? String(b.type).trim() : ex.type;
   if (!['FBT', 'PLC', 'FBTC'].includes(type)) return res.status(400).json({ error: 'type must be FBT, PLC, or FBTC' });
+  const place = splitterPlacementFields(b, ex);
   db.prepare(
-    `UPDATE splitters SET name=?, type=?, ratio=?, ports=?, origin_kind=?, origin_id=?, fbtc_leg=? WHERE id=?`
+    `UPDATE splitters SET name=?, type=?, ratio=?, ports=?, origin_kind=?, origin_id=?, fbtc_leg=?, placement=?, lat=?, lng=? WHERE id=?`
   ).run(
     b.name !== undefined ? String(b.name).trim() : ex.name,
     type,
@@ -4900,6 +4948,9 @@ app.put('/api/splitters/:id', (req, res) => {
     ['olt', 'nap', 'splitter'].includes(b.originKind) ? b.originKind : ex.origin_kind,
     b.originId !== undefined ? (b.originId != null && b.originId !== '' ? Number(b.originId) : null) : ex.origin_id,
     b.fbtcLeg !== undefined ? (b.fbtcLeg === 'tap' ? 'tap' : 'through') : ex.fbtc_leg ?? 'through',
+    place.placement,
+    place.lat,
+    place.lng,
     id
   );
   res.json(db.prepare(`${SPLITTER_SELECT} WHERE id = ?`).get(id));
