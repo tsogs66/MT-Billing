@@ -1607,7 +1607,7 @@ app.get('/api/sales/transactions', (req, res) => {
   const fromQ = req.query.from ? String(req.query.from).slice(0, 10) : '';
   const toQ = req.query.to ? String(req.query.to).slice(0, 10) : '';
   let sql =
-    'SELECT id, customer_name AS customer, amount, type, created_at AS date FROM transactions WHERE 1=1';
+    'SELECT id, customer_name AS customer, amount, type, or_number AS orNumber, created_at AS date FROM transactions WHERE 1=1';
   const params: string[] = [];
   if (/^\d{4}-\d{2}-\d{2}$/.test(fromQ) && /^\d{4}-\d{2}-\d{2}$/.test(toQ)) {
     sql += ' AND created_at >= ? AND created_at <= ?';

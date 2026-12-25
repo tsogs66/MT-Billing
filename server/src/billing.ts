@@ -3,6 +3,7 @@ import fs from 'fs';
 import os from 'os';
 import path from 'path';
 import { db } from './db.js';
+import { issueOfficialReceipt } from './officialReceipt.js';
 import {
   updatePppSecret,
   setPppSecretEnabled,
@@ -1050,6 +1051,15 @@ export async function recordPppoePayment(
      * amount applied to open invoices — not the catalog plan price.
      */
     amount?: number | null;
+    /**
+     * Take a number from the BIR series for this payment. True for money
+     * actually received — a pay link, PayMongo, the cashier counter, the
+     * PPPoE page. False only where the money was already receipted and is
+     * being moved, which would otherwise mint a second OR for one payment.
+     */
+    issueReceipt?: boolean;
+    /** Carry an existing receipt number across instead of taking a new one. */
+    carryOrNumber?: string | null;
   } = {}
 ) {
   const user = db.prepare('SELECT * FROM pppoe_users WHERE id = ?').get(userId) as any;
@@ -1118,25 +1128,38 @@ export async function recordPppoePayment(
     total,
   };
 
-  const txInfo = db.prepare(
-    'INSERT INTO transactions (pppoe_user_id, customer_name, amount, type, created_at, receipt_json, cashier_user_id, cashier_username) VALUES (?, ?, ?, ?, ?, ?, ?, ?)'
-  ).run(
-    userId,
-    user.customer_name || user.username,
-    total,
-    'payment',
-    paymentDate,
-    JSON.stringify(receipt),
-    opts.cashierUserId != null ? Number(opts.cashierUserId) : null,
-    opts.cashierUsername ? String(opts.cashierUsername) : null
-  );
-  const transactionId = Number(txInfo.lastInsertRowid);
+  // The receipt number is taken inside the same transaction as the ledger row
+  // it belongs to, so a failure here cannot burn a number from the BIR series
+  // on a payment that was never recorded.
+  const wantReceipt = opts.issueReceipt !== false && !opts.carryOrNumber;
+  const writeLedger = db.transaction(() => {
+    const orNumber = opts.carryOrNumber || (wantReceipt ? issueOfficialReceipt()?.orNumber || null : null);
+    const info = db
+      .prepare(
+        'INSERT INTO transactions (pppoe_user_id, customer_name, amount, type, created_at, receipt_json, or_number, cashier_user_id, cashier_username) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)'
+      )
+      .run(
+        userId,
+        user.customer_name || user.username,
+        total,
+        'payment',
+        paymentDate,
+        // The OR also goes in receipt_json under the key the Operations Desk
+        // has always used, so anything already reading it keeps working.
+        JSON.stringify(orNumber ? { ...receipt, or: orNumber } : receipt),
+        orNumber,
+        opts.cashierUserId != null ? Number(opts.cashierUserId) : null,
+        opts.cashierUsername ? String(opts.cashierUsername) : null
+      );
+    return { transactionId: Number(info.lastInsertRowid), orNumber };
+  });
+  const { transactionId, orNumber } = writeLedger();
 
   // Clear AR too, otherwise Invoices keeps the period overdue and the dunning
   // run keeps texting a subscriber who has already paid.
   const settled = settleOpenInvoicesForUser(userId, total, {
     method: opts.source || 'payment',
-    note: `Payment ${transactionId}`,
+    note: orNumber ? `OR ${orNumber}` : `Payment ${transactionId}`,
     transactionId,
   });
 
@@ -2447,6 +2470,10 @@ export async function reassignCashierPayment(opts: {
   });
 
   const reassignedAmount = Number(link.amount);
+  // One payment, one receipt. This moves money that was already receipted to
+  // another subscriber, so the original OR travels with it rather than a
+  // second number being taken from the series for the same cash.
+  const originalOr = found?.receipt?.or ? String(found.receipt.or) : null;
   const payment = await recordPppoePayment(newUserId, {
     months,
     amount: Number.isFinite(reassignedAmount) && reassignedAmount > 0 ? reassignedAmount : undefined,
@@ -2454,6 +2481,8 @@ export async function reassignCashierPayment(opts: {
     external_ref: link.external_ref || undefined,
     cashierUserId: opts.cashier.id,
     cashierUsername: opts.cashier.username,
+    issueReceipt: false,
+    carryOrNumber: originalOr,
   });
 
   db.prepare('UPDATE payment_links SET pppoe_user_id = ? WHERE id = ?').run(newUserId, link.id);
