@@ -12,6 +12,7 @@ import {
   restoreServiceAfterPayment,
   settleOpenInvoicesForUser,
 } from './billing.js';
+import { issueOfficialReceipt } from './officialReceipt.js';
 
 function columnExists(table: string, col: string): boolean {
   const cols = db.prepare(`PRAGMA table_info(${table})`).all() as { name: string }[];
@@ -127,14 +128,6 @@ export function getIspSettings() {
     dunning_disconnect_day: number;
     dunning_message: string;
   };
-}
-
-function nextOfficialReceipt(): string {
-  const s = getIspSettings();
-  const n = Number(s.bir_or_next) || 1;
-  const prefix = String(s.bir_or_prefix || 'OR').replace(/[^A-Za-z0-9-]/g, '') || 'OR';
-  db.prepare('UPDATE isp_settings SET bir_or_next = ? WHERE id = 1').run(n + 1);
-  return `${prefix}-${String(n).padStart(6, '0')}`;
 }
 
 function addMonths(iso: string, months: number): string {
@@ -294,7 +287,7 @@ export async function recordIspPayment(body: {
   // halfway through can never burn a BIR receipt number on a payment that
   // was not recorded.
   const write = db.transaction(() => {
-    const orNumber = nextOfficialReceipt();
+    const orNumber = issueOfficialReceipt()?.orNumber ?? '';
     const info = db
       .prepare(
         `INSERT INTO isp_payments
