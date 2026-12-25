@@ -38,6 +38,7 @@ const SUITES = {
     '../client/src/lib/usePageTab.test.ts',
     'src/topologyPorts.test.ts',
     'src/ttlCache.test.ts',
+    'src/feedCache.test.ts',
     'src/olt.test.ts',
     'src/oltOnu.test.ts',
     'src/dbSync.test.ts',
