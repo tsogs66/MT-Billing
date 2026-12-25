@@ -877,6 +877,13 @@ export function migrate() {
     ['cashier_user_id', 'INTEGER'],
     ['cashier_username', 'TEXT'],
   ];
+  // The BIR receipt number as a real column, not buried in receipt_json.
+  // Only Operations Desk payments carried one, and only inside that JSON, so
+  // "which payments have an official receipt" could not be asked in SQL.
+  if (!columnExists('transactions', 'or_number')) {
+    db.exec('ALTER TABLE transactions ADD COLUMN or_number TEXT');
+  }
+
   for (const [col, type] of txCashierCols) {
     if (!columnExists('transactions', col)) db.exec(`ALTER TABLE transactions ADD COLUMN ${col} ${type}`);
   }

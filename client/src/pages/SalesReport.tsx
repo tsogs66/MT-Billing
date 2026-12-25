@@ -160,7 +160,10 @@ export default function SalesReport() {
       ledger.filter(
         (t) =>
           (!typeFilter || typeLabel(t) === typeFilter) &&
-          (!term || String(t.customer || '').toLowerCase().includes(term) || typeLabel(t).includes(term)),
+          (!term ||
+            String(t.customer || '').toLowerCase().includes(term) ||
+            String(t.orNumber || '').toLowerCase().includes(term) ||
+            typeLabel(t).includes(term)),
       ),
     [ledger, typeFilter, term],
   );
@@ -169,6 +172,16 @@ export default function SalesReport() {
   const columns: Col<any>[] = [
     { key: 'date', label: 'Date', render: (t) => <span className="text-xs opacity-65">{String(t.date || '').replace('T', ' ').slice(0, 16)}</span> },
     { key: 'customer', label: 'Customer', render: (t) => <span className="font-medium">{t.customer || '\u2014'}</span> },
+    {
+      key: 'orNumber',
+      label: 'OR No.',
+      render: (t) =>
+        t.orNumber ? (
+          <span className="font-mono text-xs">{t.orNumber}</span>
+        ) : (
+          <span className="text-xs opacity-40" title="No official receipt was issued for this payment.">—</span>
+        ),
+    },
     {
       key: 'type',
       label: 'Type',
@@ -196,7 +209,7 @@ export default function SalesReport() {
       total: Number(sales?.total || 0),
       rows: series.map((s) => ({ label: s.label, value: Number(s.value || 0) })),
       meta: `${sales?.transactions ?? 0} transactions \u00b7 avg/day ${peso(sales?.avgPerDay ?? 0)} \u00b7 best ${peso(sales?.best ?? 0)}`,
-      transactions: ledger.slice(0, 200).map((t: any) => ({ date: t.date, customer: t.customer, amount: t.amount, type: t.type })),
+      transactions: ledger.slice(0, 200).map((t: any) => ({ date: t.date, customer: t.customer, orNumber: t.orNumber, amount: t.amount, type: t.type })),
     });
 
   const printPeriod = () => {
@@ -208,15 +221,15 @@ export default function SalesReport() {
       rangeLabel: periodLabel,
       total,
       rows: [{ label: periodLabel, value: total }],
-      transactions: periodTx.map((t) => ({ date: t.date, customer: t.customer, amount: t.amount, type: t.type })),
+      transactions: periodTx.map((t) => ({ date: t.date, customer: t.customer, orNumber: t.orNumber, amount: t.amount, type: t.type })),
     });
   };
 
   const exportCsv = () =>
     downloadCsv(
       `sales-${periodLabel || rangeLabel.replace(/\s/g, '')}.csv`,
-      ['Date', 'Customer', 'Type', 'Amount'],
-      shown.map((t) => [t.date, t.customer, typeLabel(t), t.amount]),
+      ['Date', 'Customer', 'OR No.', 'Type', 'Amount'],
+      shown.map((t) => [t.date, t.customer, t.orNumber || '', typeLabel(t), t.amount]),
     );
 
   return (
